@@ -75,7 +75,13 @@ def get_post_content(document_srl):
 
 def has_keyword(text, keywords):
     # 키워드 바로 앞에 한글이 붙어 다른 단어의 일부인 경우는 제외 (예전 '주가'가 '이언주가'에 걸리던 문제)
-    return any(re.search(r"(?<![가-힣])" + re.escape(kw), text) for kw in keywords)
+    # 영문 키워드(예: ai)는 대소문자 무시, 앞뒤에 영문·숫자가 붙으면 제외 (said, email, 링크 주소 속 ai 등)
+    return any(
+        re.search(r"(?<![A-Za-z0-9])" + re.escape(kw) + r"(?![A-Za-z0-9])", text, re.IGNORECASE)
+        if kw.isascii() else
+        re.search(r"(?<![가-힣])" + re.escape(kw), text)
+        for kw in keywords
+    )
 
 
 def send_telegram(text):
