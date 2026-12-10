@@ -4,6 +4,7 @@ import json
 import re
 import os
 import html
+import time
 
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "")
@@ -16,12 +17,24 @@ def load_config():
         return json.load(f)
 
 
+def open_with_retry(req, tries=3, wait=10):
+    # 텔레그램·딴지 연결이 가끔 끊겨(Connection reset) 실행 전체가 멈추던 문제 대응
+    for attempt in range(1, tries + 1):
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                return resp.read()
+        except (urllib.error.URLError, ConnectionError, TimeoutError) as e:
+            if attempt == tries:
+                raise
+            print(f"  retry {attempt}/{tries - 1} after error: {e}")
+            time.sleep(wait)
+
+
 def fetch_page(url):
     req = urllib.request.Request(url, headers={
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
     })
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        return resp.read().decode("utf-8", errors="replace")
+    return open_with_retry(req).decode("utf-8", errors="replace")
 
 
 def search_posts(keyword):
@@ -105,10 +118,9 @@ def send_telegram(text):
         req = urllib.request.Request(url, data=payload, headers={
             "Content-Type": "application/json; charset=utf-8"
         })
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            result = json.loads(resp.read().decode())
-            if not result.get("ok"):
-                print(f"Telegram send failed: {result}")
+        result = json.loads(open_with_retry(req).decode())
+        if not result.get("ok"):
+            print(f"Telegram send failed: {result}")
 
 
 def load_last_id():
@@ -170,7 +182,6 @@ def main():
         save_last_id(last_id)
         return
 
-    latest_sent = last_id
     for pid in new_posts:
         print(f"Processing post {pid}...")
         title, body, url = get_post_content(pid)
@@ -181,15 +192,15 @@ def main():
 
         if not has_keyword(title + "\n" + body, keywords):
             print(f"Skipped {pid} (keyword only inside another word)")
-            latest_sent = pid
+            save_last_id(pid)
             continue
 
         message = f"🔍 {title}\n\n{body}\n\n🔗 {url}"
         send_telegram(message)
         print(f"Sent: {title}")
-        latest_sent = pid
+        # 글마다 바로 저장: 중간에 멈춰도 다음 실행이 이미 보낸 글을 다시 보내지 않는다
+        save_last_id(pid)
 
-    save_last_id(latest_sent)
     print("\nDone.")
 
 
